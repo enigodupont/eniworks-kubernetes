@@ -2,29 +2,40 @@ apiVersion: elasticsearch.k8s.elastic.co/v1
 kind: Elasticsearch
 metadata:
   name: logs
+  namespace: monitoring
 spec:
-  version: 8.17.4
+  version: 9.5.7
+
   nodeSets:
-  - name: default
-    count: 1
-    podTemplate:
-      spec:
-        securityContext:
-          runAsUser: 1003 # Set to elastic on FreeNAS
-          fsGroup: 1003 
-    volumeClaimTemplates:
-      - metadata:
-          name: elasticsearch-data # Do not change this name unless you set up a volume mount for the data path.
+    - name: default
+      count: 1
+
+      config:
+        node.roles: ["master", "data", "ingest"]
+        xpack.ml.enabled: false
+
+        # Remove this after configuring vm.max_map_count
+        node.store.allow_mmap: false
+
+      podTemplate:
         spec:
-          accessModes:
-          - ReadWriteOnce
-          resources:
-            requests:
-              storage: 30Gi
-          storageClassName: nfs-client
-    config:
-      # most Elasticsearch configuration parameters are possible to set, e.g: node.attr.attr_name: attr_value
-      node.roles: ["master", "data", "ingest", "ml"]
-      # this allows ES to run on nodes even if their vm.max_map_count has not been increased, at a performance cost
-      node.store.allow_mmap: false
-      xpack.ml.enabled: false
+          containers:
+            - name: elasticsearch
+              resources:
+                requests:
+                  cpu: "1"
+                  memory: 4Gi
+                limits:
+                  cpu: "4"
+                  memory: 4Gi
+
+      volumeClaimTemplates:
+        - metadata:
+            name: elasticsearch-data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            storageClassName: freenas-iscsi-csi
+            resources:
+              requests:
+                storage: 50Gi

@@ -2,28 +2,38 @@ apiVersion: beat.k8s.elastic.co/v1beta1
 kind: Beat
 metadata:
   name: logs
+  namespace: monitoring
 spec:
   type: filebeat
-  version: 8.17.4
+  version: 9.5.7
+
   elasticsearchRef:
     name: logs
-  kibanaRef:
-    name: logs
+
   config:
     filebeat:
       autodiscover:
         providers:
-        - type: kubernetes
-          node: ${NODE_NAME}
-          hints:
-            enabled: true
-            default_config:
-              type: container
-              paths:
-              - /var/log/containers/*${data.kubernetes.container.id}.log
+          - type: kubernetes
+            node: ${NODE_NAME}
+            hints:
+              enabled: true
+              default_config:
+                type: filestream
+                id: container-${data.kubernetes.container.id}
+                prospector.scanner.symlinks: true
+                close.on_state_change.removed: false
+                parsers:
+                  - container:
+                      format: auto
+                      stream: all
+                paths:
+                  - /var/log/containers/*-${data.kubernetes.container.id}.log
+
     processors:
-    - add_cloud_metadata: {}
-    - add_host_metadata: {}
+      - add_cloud_metadata: {}
+      - add_host_metadata: {}
+
   daemonSet:
     podTemplate:
       spec:
@@ -31,71 +41,70 @@ spec:
         automountServiceAccountToken: true
         terminationGracePeriodSeconds: 30
         dnsPolicy: ClusterFirstWithHostNet
-        hostNetwork: true # Allows to provide richer host metadata
+        hostNetwork: true
+
         containers:
-        - name: filebeat
-          securityContext:
-            runAsUser: 0
-            # If using Red Hat OpenShift uncomment this:
-            #privileged: true
-          volumeMounts:
-          - name: varlogcontainers
-            mountPath: /var/log/containers
-          - name: varlogpods
-            mountPath: /var/log/pods
-          - name: varlibdockercontainers
-            mountPath: /var/lib/docker/containers
-          resources:
-            limits:
-              cpu: 200m
-              memory: 300Mi
-            requests:
-              cpu: 200m
-              memory: 300Mi
-          env:
-            - name: NODE_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: spec.nodeName
+          - name: filebeat
+            securityContext:
+              runAsUser: 0
+
+            volumeMounts:
+              - name: varlogcontainers
+                mountPath: /var/log/containers
+              - name: varlogpods
+                mountPath: /var/log/pods
+
+            resources:
+              limits:
+                cpu: 200m
+                memory: 300Mi
+              requests:
+                cpu: 200m
+                memory: 300Mi
+
+            env:
+              - name: NODE_NAME
+                valueFrom:
+                  fieldRef:
+                    fieldPath: spec.nodeName
+
         volumes:
-        - name: varlogcontainers
-          hostPath:
-            path: /var/log/containers
-        - name: varlogpods
-          hostPath:
-            path: /var/log/pods
-        - name: varlibdockercontainers
-          hostPath:
-            path: /var/lib/docker/containers
+          - name: varlogcontainers
+            hostPath:
+              path: /var/log/containers
+          - name: varlogpods
+            hostPath:
+              path: /var/log/pods
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: filebeat
 rules:
-- apiGroups: [""] # "" indicates the core API group
-  resources:
-  - namespaces
-  - pods
-  - nodes
-  verbs:
-  - get
-  - watch
-  - list
+  - apiGroups: [""]
+    resources:
+      - namespaces
+      - pods
+      - nodes
+    verbs:
+      - get
+      - watch
+      - list
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: filebeat
+  namespace: monitoring
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: filebeat
 subjects:
-- kind: ServiceAccount
-  name: filebeat
-  namespace: monitoring
+  - kind: ServiceAccount
+    name: filebeat
+    namespace: monitoring
 roleRef:
   kind: ClusterRole
   name: filebeat
